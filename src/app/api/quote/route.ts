@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkBotId } from "botid/server";
 import { opinly } from "@/clients/opinly";
+import { spamReason } from "@/lib/leadChecks";
 
 // Fire-and-forget Opinly conversion: a quote request is this business's
 // "purchase" — record it as the standard generate_lead event. email (and the
@@ -82,6 +84,24 @@ export async function POST(req: NextRequest) {
   }
   const lead = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const page = (req.headers.get("referer") || "").slice(0, 200);
+
+  // Spam filter: Vercel BotID's invisible browser check, then the hidden
+  // field, the fill time and the content checks in @/lib/leadChecks. A
+  // blocked submission is kept in full in the logs (search "[quote] BLOCKED")
+  // so a real client caught by mistake can be recovered, and the sender is
+  // told it went through so bots don't learn to adapt.
+  let reason: string | null = null;
+  try {
+    const verdict = await checkBotId();
+    if (verdict.isBot) reason = "BotID: bot";
+  } catch (err) {
+    console.warn("[quote] BotID check failed, letting the content checks decide:", err);
+  }
+  reason = reason ?? spamReason(lead);
+  if (reason) {
+    console.warn(`[quote] BLOCKED (${reason}):`, JSON.stringify({ ...lead, page }));
+    return NextResponse.json({ ok: true });
+  }
 
   const [fl, zap] = await Promise.allSettled([toFirstLight(lead, page), toZapier(body)]);
   if (fl.status === "rejected") console.error("[quote] FirstLight didn't take the lead:", fl.reason, body);

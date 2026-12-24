@@ -3,15 +3,21 @@
 import { useState, useEffect, useRef, FormEvent } from "react";
 import { Button } from "./Button";
 import { AlertCircle } from "lucide-react";
+import { fieldErrors, HONEYPOT_FIELD } from "@/lib/leadChecks";
 
 type Status = "idle" | "submitting" | "success" | "error";
-type Errors = Partial<Record<"firstName" | "lastName" | "email" | "phone" | "project", string>>;
+type Errors = ReturnType<typeof fieldErrors>;
 
 export function ContactForm() {
   const [status, setStatus] = useState<Status>("idle");
   const [submitErrorMsg, setSubmitErrorMsg] = useState<string>("");
   const [errors, setErrors] = useState<Errors>({});
   const successRef = useRef<HTMLDivElement>(null);
+  // When the form appeared: the server ignores sends faster than a person could type.
+  const shownAt = useRef(0);
+  useEffect(() => {
+    shownAt.current = Date.now();
+  }, []);
 
   // On success the form is replaced by the confirmation — scroll it into
   // view so mobile users (who may have submitted from the bottom of the
@@ -22,23 +28,7 @@ export function ContactForm() {
     }
   }, [status]);
 
-  const validate = (payload: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    phone: string;
-    project: string;
-  }): Errors => {
-    const e: Errors = {};
-    if (!payload.firstName.trim()) e.firstName = "Please tell us your first name.";
-    if (!payload.lastName.trim()) e.lastName = "Please tell us your last name.";
-    if (!payload.email.trim()) e.email = "We need an email to get back to you.";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email.trim()))
-      e.email = "That doesn't look like a valid email.";
-    if (!payload.phone.trim()) e.phone = "A phone number helps us reach you quickly.";
-    if (!payload.project.trim()) e.project = "Tell us a bit about the project.";
-    return e;
-  };
+  const validate = fieldErrors;
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -62,6 +52,8 @@ export function ContactForm() {
       submittedAt: new Date().toISOString(),
       source: "alpenglowpainting.ca",
       anonId: opinlyPixel?.anonId,
+      [HONEYPOT_FIELD]: String(data.get(HONEYPOT_FIELD) ?? ""),
+      elapsedMs: shownAt.current ? Date.now() - shownAt.current : 0,
     };
 
     const validationErrors = validate(payload);
@@ -118,6 +110,13 @@ export function ContactForm() {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
+      {/* Bot trap: hidden from people and screen readers; bots fill it in. */}
+      <div aria-hidden="true" className="absolute -left-[9999px] w-px h-px overflow-hidden">
+        <label>
+          Leave this field empty
+          <input type="text" name={HONEYPOT_FIELD} tabIndex={-1} autoComplete="off" defaultValue="" />
+        </label>
+      </div>
       {errorCount > 0 && (
         <div
           role="alert"
